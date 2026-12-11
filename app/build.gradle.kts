@@ -94,6 +94,20 @@ abstract class ConanInstallTask @Inject constructor(
 
         val modulesJsonPath = modulesJsonFile.absolutePath.replace('\\', '/')
 
+        // Workaround for using C++ 23 standard module on Android
+        // I hope they update the NDK soon and fix it (11.12.2026)
+        // https://github.com/android/ndk/issues/2119#issuecomment-4724370030
+        val modulesFixFile = outputDir.get().asFile.resolve("android_modules_fix.cmake")
+        modulesFixFile.writeText(
+            """
+            if(ANDROID)
+                string(REGEX REPLACE [[-D_FORTIFY_SOURCE(=[^ ]+)?]] "" CMAKE_CXX_FLAGS "${'$'}{CMAKE_CXX_FLAGS}")
+                string(APPEND CMAKE_CXX_FLAGS " -D__BIONIC_CTYPE_INLINE=inline")
+            endif()
+            """.trimIndent()
+        )
+        val modulesFixPath = modulesFixFile.absolutePath.replace('\\', '/')
+
         val args = listOf(
             "install", conanfileDir.absolutePath,
             // You can modify this line for your remotes like artifactory
@@ -107,7 +121,7 @@ abstract class ConanInstallTask @Inject constructor(
             "-s", "compiler.libcxx=c++_static",
             "-c", "tools.android:ndk_path=${ndkPath.get()}",
             "-c", "tools.cmake.cmake_layout:build_folder_vars=['settings.arch']",
-            "-c", "tools.cmake.cmaketoolchain:extra_variables*={'CMAKE_CXX_STDLIB_MODULES_JSON': '$modulesJsonPath'}",
+            "-c", "tools.cmake.cmaketoolchain:extra_variables*={'CMAKE_CXX_STDLIB_MODULES_JSON': '$modulesJsonPath', 'CMAKE_PROJECT_INCLUDE': '$modulesFixPath'}",
             "--build", "missing",
         )
 
