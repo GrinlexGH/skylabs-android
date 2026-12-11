@@ -18,10 +18,13 @@ abstract class ConanInstallTask @Inject constructor(
 
     @get:Input
     abstract val arch: Property<String>
+
     @get:Input
     abstract val apiLevel: Property<Int>
+
     @get:Input
     abstract val buildType: Property<String>
+
     @get:Input
     abstract val ndkPath: Property<String>
 
@@ -47,6 +50,50 @@ abstract class ConanInstallTask @Inject constructor(
             "conan"
         }
 
+        // workaround for C++ 23 standard module
+        val osName = System.getProperty("os.name").lowercase()
+        val hostTag = when {
+            osName.contains("win") -> "windows-x86_64"
+            osName.contains("mac") -> "darwin-x86_64"
+            else -> "linux-x86_64"
+        }
+
+        val stdModulesDir = "${ndkPath.get().replace('\\', '/')}/toolchains/llvm/prebuilt/$hostTag/share/libc++/v1"
+        val modulesJsonFile = outputDir.get().asFile.resolve("libc++.modules.json")
+        modulesJsonFile.parentFile.mkdirs()
+        modulesJsonFile.writeText(
+            """
+            {
+              "version": 1,
+              "revision": 1,
+              "modules": [
+                {
+                  "logical-name": "std",
+                  "source-path": "$stdModulesDir/std.cppm",
+                  "is-std-library": true,
+                  "local-arguments": {
+                    "system-include-directories": [
+                      "$stdModulesDir"
+                    ]
+                  }
+                },
+                {
+                  "logical-name": "std.compat",
+                  "source-path": "$stdModulesDir/std.compat.cppm",
+                  "is-std-library": true,
+                  "local-arguments": {
+                    "system-include-directories": [
+                      "$stdModulesDir"
+                    ]
+                  }
+                }
+              ]
+            }
+            """.trimIndent()
+        )
+
+        val modulesJsonPath = modulesJsonFile.absolutePath.replace('\\', '/')
+
         val args = listOf(
             "install", conanfileDir.absolutePath,
             // You can modify this line for your remotes like artifactory
@@ -55,12 +102,12 @@ abstract class ConanInstallTask @Inject constructor(
             "-s", "arch=${arch.get()}",
             "-s", "os.api_level=${apiLevel.get()}",
             "-s", "build_type=${buildType.get()}",
-            //!!! Depends on this file configuration, don't forget to update !!!
+            //!!! Depends on NDK version, don't forget to update !!!
             "-s", "compiler.version=21",
-            //!!! Depends on this file configuration, don't forget to update !!!
             "-s", "compiler.libcxx=c++_static",
             "-c", "tools.android:ndk_path=${ndkPath.get()}",
             "-c", "tools.cmake.cmake_layout:build_folder_vars=['settings.arch']",
+            "-c", "tools.cmake.cmaketoolchain:extra_variables*={'CMAKE_CXX_STDLIB_MODULES_JSON': '$modulesJsonPath'}",
             "--build", "missing",
         )
 
@@ -82,7 +129,7 @@ abstract class ConanInstallTask @Inject constructor(
     }
 }
 
-val repoRoot = layout.projectDirectory.dir("../../")
+val repoRoot: Directory = layout.projectDirectory.dir("../../")
 
 android {
     namespace = "org.grinlexstudios.skylabs"
@@ -112,7 +159,7 @@ android {
     externalNativeBuild {
         cmake {
             path = repoRoot.file("CMakeLists.txt").asFile
-            version = "4.4.0+"
+            version = "4.5.0+"
         }
     }
 
